@@ -51,3 +51,32 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(server.Message.query.count(), 51)
         self.post('/admin/clear')
         self.assertEqual(server.Message.query.count(), 0)
+
+
+class StorageTests(unittest.TestCase):
+    @patch('storage.time.sleep')
+    def test_missing_host_on_render(self, sleep):
+        import socket
+        from storage import TEMPORARY, database_for_startup
+        url = 'postgresql://db.invalid/chat'
+        with patch('storage.socket.getaddrinfo', side_effect=socket.gaierror(socket.EAI_NONAME, 'not found')):
+            self.assertEqual(database_for_startup(url, True), (TEMPORARY, True))
+            self.assertFalse(database_for_startup(url, False)[1])
+        with patch('storage.socket.getaddrinfo', side_effect=socket.gaierror(socket.EAI_AGAIN, 'retry')):
+            self.assertEqual(database_for_startup(url, True), (TEMPORARY, True))
+        with patch('storage.socket.getaddrinfo', side_effect=[socket.gaierror(socket.EAI_AGAIN, 'retry'), []]):
+            self.assertFalse(database_for_startup(url, True)[1])
+
+    def test_normal_postgres(self):
+        from storage import database_for_startup
+        with patch('storage.socket.getaddrinfo', return_value=[]):
+            url, temporary = database_for_startup('postgres://db.example/chat', True)
+            self.assertEqual(url, 'postgresql+psycopg2://db.example/chat')
+            self.assertFalse(temporary)
+
+    def test_warning_and_health(self):
+        client = server.app.test_client()
+        for value in (True, False):
+            with patch.dict(server.app.config, TEMPORARY_STORAGE=value):
+                self.assertEqual('Временный чат' in client.get('/').text, value)
+                self.assertEqual(client.get('/healthz').json, {'status': 'ok', 'temporary': value})

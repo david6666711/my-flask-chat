@@ -266,6 +266,9 @@
   <div id="login-box">
     <h2>💬 Чат</h2>
     <p id="login-info" role="status">Введи своё имя, чтобы войти</p>
+    {% if temporary %}
+    <p style="color:#ffce84">Временный чат. Старая история недоступна. Новые сообщения могут исчезнуть при перезапуске.</p>
+    {% endif %}
     <input type="text" id="username-input" placeholder="Твоё имя..." maxlength="20" autofocus>
     <button onclick="enterChat()">Войти</button>
   </div>
@@ -277,6 +280,10 @@
   <span id="online-count" role="status">Подключение…</span>
   <button id="notif-btn" onclick="toggleNotifications()">🔔 Уведомления</button>
 </div>
+
+{% if temporary %}
+<div role="note" style="text-align:center;padding:6px;color:#ffce84;background:#30253a;font-size:0.85rem">Временный чат · история может исчезнуть при перезапуске</div>
+{% endif %}
 
 <!-- СООБЩЕНИЯ -->
 <div id="messages"></div>

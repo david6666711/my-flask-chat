@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from simple_websocket import ConnectionClosed
 import threading
 import os
+from storage import database_for_startup
 from datetime import datetime
 
 app = Flask(__name__)
@@ -15,9 +16,11 @@ app.secret_key = os.getenv('SECRET_KEY') or secrets.token_hex(32)
 ADMIN_PASSWORD = os.getenv('ADMIN_PASSWORD')
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 app.config['SOCK_SERVER_OPTIONS'] = {'ping_interval': 25, 'max_message_size': 3_000_000}
-database = os.getenv('DATABASE_URL') or 'sqlite:///local_chat.db'
-if database.startswith(('postgres://', 'postgresql://')):
-    database = 'postgresql+psycopg2://' + database.split('://', 1)[1]
+database, temporary = database_for_startup(
+    os.getenv('DATABASE_URL'), os.getenv('RENDER') == 'true')
+app.config['TEMPORARY_STORAGE'] = temporary
+if temporary:
+    app.logger.warning('Temporary SQLite storage on Render. Check PostgreSQL before restarting.')
 app.config['SQLALCHEMY_DATABASE_URI'] = database
 app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {'pool_pre_ping': True}
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
@@ -177,7 +180,17 @@ def chat(ws):
 
 @app.route('/')
 def index():
-    return render_template('index.html')
+    return render_template('index.html', temporary=app.config['TEMPORARY_STORAGE'])
+
+
+@app.get('/healthz')
+def health():
+    try:
+        db.session.execute(db.select(Message.id).limit(1))
+        db.session.execute(db.select(BannedUser.id).limit(1))
+    except SQLAlchemyError:
+        return {'status': 'unavailable'}, 503
+    return {'status': 'ok', 'temporary': app.config['TEMPORARY_STORAGE']}
 
 @app.route('/sitemap.xml')
 def sitemap():
@@ -292,4 +305,4 @@ def admin_logout():
     return redirect(url_for('admin'))
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000, debug=False)
+    app.run(host='0.0.0.0', port=int(os.getenv('PORT', '5000')), debug=False)
