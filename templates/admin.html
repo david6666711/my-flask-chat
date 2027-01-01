@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta charset="UTF-8">
   <title>Админ-панель</title>
   <style>
@@ -41,6 +42,7 @@
     .actions { display:flex; gap:6px; }
     .clear-section { display:flex; justify-content:flex-end; margin-bottom:12px; }
     .empty { text-align:center; color:#444; padding:32px; }
+    .section {overflow-x:auto} .header,.stats {flex-wrap:wrap} .box {max-width:95vw;box-sizing:border-box}
   </style>
 </head>
 <body>
@@ -49,21 +51,21 @@
   <h1>⚙️ Админ-панель</h1>
   <div style="display:flex;gap:16px;align-items:center">
     <a href="/">← Чат</a>
-    <a href="/admin/logout">Выйти</a>
+    <form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="btn">Выйти</button></form>
   </div>
 </div>
 
 <!-- СТАТИСТИКА -->
 <div class="stats">
   <div class="stat"><div class="num">{{ online_count }}</div><div class="label">Онлайн</div></div>
-  <div class="stat"><div class="num">{{ messages|length }}</div><div class="label">Сообщений</div></div>
+  <div class="stat"><div class="num">{{ page.total }}</div><div class="label">Сообщений</div></div>
   <div class="stat"><div class="num">{{ banned|length }}</div><div class="label">Заблокировано</div></div>
 </div>
 
 <!-- ОБЪЯВЛЕНИЕ -->
 <div class="section">
   <h2>📢 Объявление всем</h2>
-  <form class="announce-form" action="/admin/announce" method="post">
+  <form class="announce-form" action="/admin/announce" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
     <input name="text" placeholder="Написать объявление в чат...">
     <button type="submit">Отправить</button>
   </form>
@@ -76,10 +78,10 @@
     {% for u in online %}
     <div class="online-tag">
       {{ u }}
-      <form action="/admin/kick/{{ u }}" method="post" style="display:inline">
+      <form action="/admin/kick" method="post" style="display:inline"><input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="username" value="{{ u }}">
         <button type="submit" title="Кикнуть">✕</button>
       </form>
-      <form action="/admin/ban/{{ u }}" method="post" style="display:inline">
+      <form action="/admin/ban" method="post" style="display:inline"><input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="username" value="{{ u }}">
         <input type="hidden" name="reason" value="Кик/бан администратором">
         <button type="submit" style="color:#f97316" title="Забанить">🚫</button>
       </form>
@@ -102,7 +104,7 @@
       <td style="color:#f97316">{{ b.reason }}</td>
       <td style="color:#666">{{ b.banned_at }}</td>
       <td>
-        <form action="/admin/unban/{{ b.username }}" method="post">
+        <form action="/admin/unban" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="username" value="{{ b.username }}">
           <button class="btn btn-green">Разбанить</button>
         </form>
       </td>
@@ -116,10 +118,14 @@
 <div class="section">
   <h2>💬 Сообщения</h2>
   <div class="clear-section">
-    <form action="/admin/clear" method="post" onsubmit="return confirm('Удалить все сообщения?')">
+    <form action="/admin/clear" method="post" onsubmit="return confirm('Удалить все сообщения?')"><input type="hidden" name="csrf" value="{{ session.csrf }}">
       <button class="btn-danger">🗑 Очистить весь чат</button>
     </form>
   </div>
+  <nav>
+    {% if page.has_prev %}<a href="?page={{ page.prev_num }}">← Новее</a>{% endif %}
+    {% if page.has_next %}<a href="?page={{ page.next_num }}">Старее →</a>{% endif %}
+  </nav>
   {% if messages %}
   <table>
     <tr><th>#</th><th>Пользователь</th><th>Сообщение</th><th>Время</th><th></th></tr>
@@ -133,10 +139,10 @@
       <td style="color:#666">{{ msg.time }}</td>
       <td>
         <div class="actions">
-          <form action="/admin/delete/{{ msg.id }}" method="post">
+          <form action="/admin/delete/{{ msg.id }}" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
             <button class="btn btn-red">Удалить</button>
           </form>
-          <form action="/admin/ban/{{ msg.username }}" method="post">
+          <form action="/admin/ban" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="username" value="{{ msg.username }}">
             <input type="hidden" name="reason" value="Нарушение правил">
             <button class="btn btn-orange">Бан</button>
           </form>

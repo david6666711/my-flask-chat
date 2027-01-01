@@ -11,7 +11,7 @@
       font-family: 'Segoe UI', sans-serif;
       background: #0f0f1a;
       color: #e0e0e0;
-      height: 100vh;
+      height: 100vh; height: 100dvh;
       display: flex;
       flex-direction: column;
     }
@@ -241,6 +241,22 @@
     #send-btn:hover { opacity: 0.85; transform: scale(1.05); }
 
     #img-input { display: none; }
+    #msg-input, #messages { min-width: 0; min-height: 0; }
+    #messages { scroll-behavior: auto; }
+    .msg-bubble { max-width: 100%; white-space: pre-wrap; }
+    .msg-bubble img { max-width: min(240px, 55vw); }
+    .msg-meta, #toast { overflow-wrap: anywhere; }
+    .system-msg, #login-box p, .msg-meta { color: #b8b8ce; }
+    #login-box { max-width: 94vw; }
+    #online-count.offline { color: #ffce84; }
+    #online-count.offline::before { background: currentColor; }
+    @media(max-width: 480px) {
+      #header { padding: 10px; flex-wrap: wrap; gap: 6px; }
+      #header h1 { font-size: 1rem; }
+      #notif-btn { padding: 6px; }
+      #input-area { padding: 8px; gap: 6px; }
+      #msg-input { font-size: 16px; }
+    }
   </style>
 </head>
 <body>
@@ -249,7 +265,10 @@
 <div id="login-screen">
   <div id="login-box">
     <h2>💬 Чат</h2>
-    <p>Введи своё имя чтобы войти</p>
+    <p id="login-info" role="status">Введи своё имя, чтобы войти</p>
+    {% if temporary %}
+    <p style="color:#ffce84">Временный чат. Старая история недоступна. Новые сообщения могут исчезнуть при перезапуске.</p>
+    {% endif %}
     <input type="text" id="username-input" placeholder="Твоё имя..." maxlength="20" autofocus>
     <button onclick="enterChat()">Войти</button>
   </div>
@@ -258,9 +277,13 @@
 <!-- ШАПКА -->
 <div id="header">
   <h1>💬 Чат</h1>
-  <span id="online-count">онлайн</span>
+  <span id="online-count" role="status">Подключение…</span>
   <button id="notif-btn" onclick="toggleNotifications()">🔔 Уведомления</button>
 </div>
+
+{% if temporary %}
+<div role="note" style="text-align:center;padding:6px;color:#ffce84;background:#30253a;font-size:0.85rem">Временный чат · история может исчезнуть при перезапуске</div>
+{% endif %}
 
 <!-- СООБЩЕНИЯ -->
 <div id="messages"></div>
@@ -271,8 +294,8 @@
 <!-- ВВОД -->
 <div id="input-area">
   <button class="icon-btn" id="img-btn" onclick="document.getElementById('img-input').click()">🖼</button>
-  <input type="file" id="img-input" accept="image/*" onchange="sendImage(this)">
-  <textarea id="msg-input" placeholder="Написать сообщение..." rows="1" onkeydown="handleKey(event)" oninput="autoResize(this)"></textarea>
+  <input type="file" id="img-input" accept="image/png,image/jpeg,image/gif,image/webp" onchange="sendImage(this)">
+  <textarea maxlength="4000" id="msg-input" placeholder="Написать сообщение..." rows="1" onkeydown="handleKey(event)" oninput="autoResize(this)"></textarea>
   <button class="icon-btn" id="send-btn" onclick="sendMessage()">➤</button>
 </div>
 
@@ -286,64 +309,107 @@
     myName = name;
     document.getElementById('login-screen').style.display = 'none';
     connectWS();
-    requestNotificationPermission();
+    document.getElementById("msg-input").focus();
   }
   document.getElementById('username-input').addEventListener('keydown', e => {
     if (e.key === 'Enter') enterChat();
   });
 
   // --- WEBSOCKET ---
-  function connectWS() {
-    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    ws = new WebSocket(`${proto}://${location.host}/ws`);
+  let ready = false, retry, delay = 1000;
+  const messages = document.getElementById('messages');
+  const statusLabel = document.getElementById('online-count');
 
-    ws.onmessage = (e) => {
+  function setReady(value) {
+    ready = value;
+    statusLabel.classList.toggle('offline', !value);
+    if (!value) statusLabel.textContent = 'Подключение…';
+    for (const id of ['img-btn', 'send-btn']) document.getElementById(id).disabled = !value;
+  }
+
+  function connectWS() {
+    clearTimeout(retry);
+    setReady(false);
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const socket = new WebSocket(proto + '://' + location.host + '/ws');
+    ws = socket;
+    const pending = new Map();
+    socket.onopen = () => socket.send(JSON.stringify({username: myName}));
+    socket.onmessage = (e) => {
+      if (socket !== ws) return;
       const data = JSON.parse(e.data);
-      if (data.system) {
-        addSystemMsg(data.system);
+      if (data.exit) {
+        myName = '';
+        setReady(false);
+        document.getElementById('login-info').textContent = data.exit;
+        document.getElementById('login-screen').style.display = 'flex';
+        messages.replaceChildren();
+        socket.close();
         return;
       }
-      const isOwn = data.username === myName;
-      addMessage(data, isOwn);
-
-      // Push-уведомление если вкладка не активна
-      if (!isOwn && document.hidden && notificationsEnabled) {
-        showPushNotification(data.username, data.message || '📷 Фото');
+      if (data.ready) {
+        messages.replaceChildren();
+        for (const row of [...pending.values()].sort((a,b) => a.id-b.id)) {
+          addMessage(row, row.username === myName, true);
+        }
+        pending.clear();
+        delay = 1000;
+        setReady(true);
+        return;
       }
-      // Тост если вкладка активна но сообщение не своё
-      if (!isOwn && !document.hidden) {
+      if (Array.isArray(data.online)) {
+        statusLabel.textContent = 'В сети · ' + data.online.length;
+        return;
+      }
+      if (data.deleted) {
+        pending.delete(data.deleted);
+        document.getElementById('msg-' + data.deleted)?.remove();
+        return;
+      }
+      if (data.clear) { messages.replaceChildren(); pending.clear(); }
+      if (data.system) { addSystemMsg(data.system); return; }
+      if (!data.id) return;
+      if (!ready) { pending.set(data.id, data); return; }
+      if (document.getElementById('msg-' + data.id)) return;
+      const own = data.username === myName;
+      addMessage(data, own, false);
+      if (!own && document.hidden && notificationsEnabled) {
+        showPushNotification(data.username, data.message || '📷 Фото');
+      } else if (!own && !document.hidden) {
         showToast(data.username, data.message || '📷 Фото');
       }
     };
-
-    ws.onclose = () => setTimeout(connectWS, 3000);
+    socket.onclose = () => {
+      if (socket !== ws || !myName) return;
+      setReady(false);
+      retry = setTimeout(connectWS, delay);
+      delay = Math.min(15000, delay * 2);
+    };
   }
 
-  // --- СООБЩЕНИЯ ---
-  function addMessage(data, isOwn) {
-    const msgs = document.getElementById('messages');
+  function addMessage(data, isOwn, silent) {
     const div = document.createElement('div');
-    div.className = `msg ${isOwn ? 'own' : 'other'}`;
-
-    let content = '';
-    if (data.image) {
-      content = `<img src="${data.image}" alt="фото">`;
-    } else {
-      content = escapeHtml(data.message);
+    div.id = 'msg-' + data.id;
+    div.className = 'msg ' + (isOwn ? 'own' : 'other');
+    const meta = document.createElement('div');
+    meta.className = 'msg-meta';
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = data.username;
+    meta.append(name, data.time || '');
+    const bubble = document.createElement('div');
+    bubble.className = 'msg-bubble';
+    bubble.textContent = data.message || '';
+    if (data.image && /^data:image\/(png|jpeg|gif|webp);base64,/.test(data.image)) {
+      const photo = document.createElement('img');
+      photo.alt = 'Фото';
+      photo.src = data.image;
+      bubble.append(photo);
     }
-
-    div.innerHTML = `
-      <div class="msg-meta">
-        <span class="name">${escapeHtml(data.username)}</span>
-        <span>${data.time || ''}</span>
-      </div>
-      <div class="msg-bubble">${content}</div>
-    `;
-    msgs.appendChild(div);
-    msgs.scrollTop = msgs.scrollHeight;
-
-    // Звук
-    if (!isOwn) playSound();
+    div.append(meta, bubble);
+    messages.append(div);
+    messages.scrollTop = messages.scrollHeight;
+    if (!silent && !isOwn) playSound();
   }
 
   function addSystemMsg(text) {
@@ -359,7 +425,7 @@
   function sendMessage() {
     const input = document.getElementById('msg-input');
     const text = input.value.trim();
-    if (!text || !ws || ws.readyState !== 1) return;
+    if (!ready || !text || !ws || ws.readyState !== 1) return;
     ws.send(JSON.stringify({ username: myName, message: text }));
     input.value = '';
     input.style.height = 'auto';
@@ -368,12 +434,22 @@
   function sendImage(input) {
     const file = input.files[0];
     if (!file) return;
+    input.value = '';
+    if (!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type) || file.size > 2*1024*1024) {
+      addSystemMsg('Выбери PNG, JPEG, GIF или WebP до 2 МБ.');
+      return;
+    }
     const reader = new FileReader();
+    const socket = ws;
+    reader.onerror = () => addSystemMsg('Не удалось прочитать файл.');
     reader.onload = (e) => {
+      if (!ready || ws !== socket || socket.readyState !== WebSocket.OPEN) {
+        addSystemMsg('Связь прервалась. Отправь фото ещё раз.');
+        return;
+      }
       ws.send(JSON.stringify({ username: myName, image: e.target.result }));
     };
     reader.readAsDataURL(file);
-    input.value = '';
   }
 
   function handleKey(e) {
@@ -389,21 +465,6 @@
   }
 
   // --- PUSH УВЕДОМЛЕНИЯ ---
-  function requestNotificationPermission() {
-    if (!('Notification' in window)) return;
-    if (Notification.permission === 'granted') {
-      notificationsEnabled = true;
-      updateNotifBtn();
-    } else if (Notification.permission !== 'denied') {
-      Notification.requestPermission().then(p => {
-        if (p === 'granted') {
-          notificationsEnabled = true;
-          updateNotifBtn();
-        }
-      });
-    }
-  }
-
   function toggleNotifications() {
     if (!('Notification' in window)) {
       alert('Твой браузер не поддерживает уведомления');
@@ -418,7 +479,7 @@
         if (p === 'granted') {
           notificationsEnabled = true;
           updateNotifBtn();
-          new Notification('💬 Чат', { body: 'Уведомления включены!' });
+          showToast('Чат', 'Уведомления включены!');
         }
       });
     } else {
@@ -440,6 +501,7 @@
 
   function showPushNotification(username, text) {
     if (!notificationsEnabled || Notification.permission !== 'granted') return;
+    try {
     const n = new Notification(`💬 ${username}`, {
       body: text.length > 60 ? text.slice(0, 60) + '...' : text,
       icon: 'https://cdn-icons-png.flaticon.com/512/134/134914.png',
@@ -447,6 +509,7 @@
     });
     n.onclick = () => { window.focus(); n.close(); };
     setTimeout(() => n.close(), 4000);
+    } catch { showToast(username, text); }
   }
 
   // --- ТОСТ ---
@@ -459,9 +522,10 @@
   }
 
   // --- ЗВУК ---
+  let audioContext;
   function playSound() {
     try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = audioContext ??= new (window.AudioContext || window.webkitAudioContext)();
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.connect(gain);

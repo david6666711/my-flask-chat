@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta charset="UTF-8">
     <title>Админка — Вход</title>
     <style>
@@ -11,13 +12,14 @@
         button { width: 100%; background: #fff; color: #000; border: none; padding: 12px; border-radius: 10px; font-weight: bold; cursor: pointer; font-size: 14px; }
         button:hover { background: #ddd; }
         .error { color: #ff5555; font-size: 13px; margin-bottom: 10px; }
-    </style>
+      .section {overflow-x:auto} .header,.stats {flex-wrap:wrap} .box {max-width:95vw;box-sizing:border-box}
+  </style>
 </head>
 <body>
     <div class="box">
         <h2>🔐 Админка</h2>
         {% if error %}<div class="error">{{ error }}</div>{% endif %}
-        <form method="POST">
+        <form method="POST"><input type="hidden" name="csrf" value="{{ session.csrf }}">
             <input type="password" name="password" placeholder="Пароль" autofocus>
             <button type="submit">Войти</button>
         </form>
